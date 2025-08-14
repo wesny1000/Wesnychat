@@ -1,0 +1,726 @@
+<!doctype html>
+
+<html lang="es">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Chat -- AppCreator24 (con admins, voz, borrar) — con privados + historial + admin</title>
+<script src="https://cdn.ably.io/lib/ably.min-1.js"></script>
+<style>
+:root{
+  --blue:#25D366; /* verde estilo WhatsApp */
+  --bubble-me:#dff7ff;
+  --bubble-other:#f1f2f4;
+  --text:#111;
+  --private-bubble:#e8fbec;
+  --private-accent:#c9f3d4;
+}
+*{box-sizing:border-box}
+body{margin:0;background:#fff;color:var(--text);font-family:system-ui,-apple-system,Segoe UI,Roboto,"Helvetica Neue",Arial}
+.chat{max-width:420px;margin:8px auto;height:92vh;border-radius:12px;box-shadow:0 6px 20px rgba(0,0,0,.06);overflow:hidden;display:flex;flex-direction:column;background:#fff}
+.header{display:flex;align-items:center;gap:10px;padding:10px;border-bottom:1px solid #eee;transition:background .18s}
+.header.private-mode{box-shadow:inset 6px 0 0 var(--blue);}
+.h-avatar{width:40px;height:40px;border-radius:50%;object-fit:cover;background:#ddd}
+.h-title{font-weight:600;font-size:15px}
+.feed{flex:1;overflow:auto;padding:12px;scroll-behavior:smooth;background:#fbfcfd}
+.row{display:flex;gap:8px;margin:8px 0;align-items:flex-end}
+.row.me{justify-content:flex-end}
+.bubble{max-width:78%;padding:8px 12px;border-radius:16px;position:relative;word-break:break-word;box-shadow:0 1px 0 rgba(0,0,0,.03);animation:slide .28s ease}
+.bubble.me{background:var(--bubble-me);border-radius:18px 6px 18px 18px}
+.bubble.other{background:var(--bubble-other);border-radius:6px 18px 18px 18px}
+.bubble.private.me{background:var(--private-bubble);border-radius:18px 6px 18px 18px}
+.bubble.private.other{background:var(--private-accent);border-radius:6px 18px 18px 18px}
+.meta{display:flex;align-items:center;gap:8px;margin-bottom:6px;font-size:13px;color:#222}
+.smalltime{display:block;font-size:11px;color:#666;margin-top:6px}
+.p-avatar{width:28px;height:28px;border-radius:50%;object-fit:cover;background:#ddd;cursor:pointer}
+.img-msg{max-width:220px;border-radius:10px;display:block;margin-top:6px;cursor:pointer;transition:transform .18s}
+.img-msg:active{transform:scale(.98)}
+.footer{display:flex;gap:8px;padding:10px;border-top:1px solid #eee;align-items:center}
+.input{flex:1;border:1px solid #eee;border-radius:22px;padding:8px 12px;outline:none;font-size:15px}
+.btn{width:44px;height:44px;border-radius:50%;display:inline-grid;place-items:center;border:0;background:var(--blue);color:#fff;cursor:pointer;box-shadow:0 4px 10px rgba(11,132,255,.14)}
+.btn.gray{background:#efefef;color:#444}
+@keyframes slide{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.img-modal{position:fixed;inset:0;background:rgba(0,0,0,.85);display:none;align-items:center;justify-content:center;z-index:9999}
+.img-modal img{max-width:92%;max-height:92%;border-radius:12px;transform:scale(.96);transition:transform .25s;box-shadow:0 12px 40px rgba(0,0,0,.6)}
+.img-modal.show{display:flex}.img-modal.show img{transform:scale(1)}
+/* contextual menu */
+.ctx{position:fixed;display:none;background:#fff;border-radius:8px;box-shadow:0 6px 18px rgba(0,0,0,.12);z-index:99999;padding:6px;gap:6px}
+.ctx button{background:transparent;border:0;padding:6px 10px;border-radius:6px;cursor:pointer}
+/* private/admin windows */
+.overlay{position:fixed;inset:0;background:rgba(0,0,0,.35);display:none;align-items:center;justify-content:center;z-index:9997}
+.card{width:92%;max-width:420px;height:84vh;background:#fff;border-radius:12px;display:flex;flex-direction:column;overflow:hidden;box-shadow:0 12px 40px rgba(0,0,0,.12)}
+.subheader{display:flex;align-items:center;gap:8px;padding:10px;border-bottom:1px solid #eee;background:#fff}
+.subfeed{flex:1;overflow:auto;padding:12px;background:#fcfffb}
+.subfooter{display:flex;gap:8px;padding:10px;border-top:1px solid #eee;align-items:center}
+/* user panel */
+.user-panel{position:fixed;right:12px;top:72px;background:#fff;border-radius:10px;box-shadow:0 10px 30px rgba(0,0,0,.08);padding:8px;z-index:9999;display:none;min-width:200px;max-height:60vh;overflow:auto}
+.user-item{display:flex;align-items:center;gap:8px;padding:8px;border-radius:8px}
+.user-item img{width:36px;height:36px;border-radius:50%;object-fit:cover;background:#ddd}
+/* responsive */
+@media (max-width:360px){.img-msg{max-width:160px}.chat{margin:6px;height:94vh}}
+</style>
+</head>
+<body><!-- UI --><div class="chat" id="chat">
+  <div class="header" id="headerEl">
+    <img id="hdrAvatar" class="h-avatar" src="https://picsum.photos/200/200" alt="avatar">
+    <div>
+      <div class="h-title" id="hdrName">Chat Global</div>
+      <div style="font-size:12px;color:#666" id="hdrSub">Conectado</div>
+    </div>
+    <div style="flex:1"></div><!-- Lista de usuarios -->
+<button id="userListBtn" class="btn gray" title="Usuarios">👥</button>
+<!-- Ir al chat Admin -->
+<button id="goAdminBtn" class="btn gray" title="Chat Admin" style="display:none">👑</button>
+
+<button id="adminActivateBtn" class="btn gray" title="Activar Admin Principal" style="display:none">⭐</button>
+<button id="editProfile" class="btn gray" title="Perfil">⚙️</button>
+
+  </div>  <div class="feed" id="feed"></div>  <div class="footer">
+    <button id="recBtn" class="btn gray" title="Grabar voz">🎤</button>
+    <input id="txt" class="input" placeholder="Escribe un mensaje..." />
+    <button id="cam" class="btn gray" title="Enviar foto">📷</button>
+    <button id="send" class="btn" title="Enviar">✈️</button>
+    <input id="fileImg" type="file" accept="image/*,audio/*" style="display:none">
+  </div>
+</div><!-- profile modal --><div id="profileModal" style="position:fixed;inset:0;background:rgba(0,0,0,.5);display:none;align-items:center;justify-content:center;z-index:9998">
+  <div style="background:#fff;padding:14px;border-radius:12px;width:92%;max-width:360px;color:#111">
+    <h3 style="margin:0 0 8px 0">Tu perfil</h3>
+    <input id="pname" placeholder="Tu nombre" style="width:100%;padding:10px;margin-bottom:8px;border:1px solid #eee;border-radius:8px">
+    <input id="pfile" type="file" accept="image/*" style="width:100%;margin-bottom:12px">
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button id="pcancel" style="padding:8px 12px;border-radius:8px;border:0;background:#eee">Cancelar</button>
+      <button id="psave" style="padding:8px 12px;border-radius:8px;border:0;background:var(--blue);color:#fff">Guardar</button>
+    </div>
+    <div style="margin-top:8px;font-size:12px;color:#666">Si eres el primer usuario, verás un botón para convertirte en Admin Principal.</div>
+  </div>
+</div><!-- image modal --><div id="imgModal" class="img-modal"><img id="imgLarge" src="" alt="imagen"></div><!-- contextual menu --><div id="ctxMenu" class="ctx">
+  <button id="ctxDelete">🗑 Eliminar</button>
+  <button id="ctxBlock">🔒 Bloquear</button>
+  <button id="ctxMakeAdmin">👤→👑 Hacer admin</button>
+  <button id="ctxCancel">✖ Cancelar</button>
+</div><!-- private chat window --><div id="privateWindow" class="overlay">
+  <div class="card" role="dialog" aria-modal="true">
+    <div class="subheader">
+      <img id="privAvatar" class="h-avatar" src="https://picsum.photos/200/200" alt="avatar">
+      <div style="flex:1">
+        <div class="h-title" id="privName">Chat privado</div>
+        <div style="font-size:12px;color:#666" id="privSub">Conectado</div>
+      </div>
+      <!-- Ir al admin desde privado -->
+      <button id="privGoAdmin" class="btn gray" title="Ir a Admin">👑</button>
+      <button id="privBack" class="btn gray" title="Volver">🔙</button>
+    </div>
+    <div class="subfeed" id="privateFeed"></div>
+    <div class="subfooter">
+      <input id="privTxt" class="input" placeholder="Mensaje privado..." />
+      <button id="privSend" class="btn" title="Enviar privado">✈️</button>
+    </div>
+  </div>
+</div><!-- admin chat window --><div id="adminWindow" class="overlay">
+  <div class="card" role="dialog" aria-modal="true">
+    <div class="subheader">
+      <img id="adminAvatar" class="h-avatar" src="https://picsum.photos/200/200" alt="avatar">
+      <div style="flex:1">
+        <div class="h-title">Chat Admin</div>
+        <div style="font-size:12px;color:#666" id="adminSub">Solo administradores</div>
+      </div>
+      <button id="adminBack" class="btn gray" title="Volver">🔙</button>
+    </div>
+    <div class="subfeed" id="adminFeed"></div>
+    <div class="subfooter">
+      <button id="adminRecBtn" class="btn gray" title="Grabar voz">🎤</button>
+      <input id="adminTxt" class="input" placeholder="Mensaje para admins..." />
+      <button id="adminCam" class="btn gray" title="Enviar foto">📷</button>
+      <button id="adminSend" class="btn" title="Enviar">✈️</button>
+      <input id="adminFileImg" type="file" accept="image/*,audio/*" style="display:none">
+    </div>
+  </div>
+</div><!-- user panel --><div id="userPanel" class="user-panel"></div><script>
+/* ---------- CONFIG ---------- */
+const ABLY_KEY = 'v6FJjA.I2L27Q:nnL3PCmrZn3QW4xDZLF0QqHv3-j_esHlRz5pqgiCx5M';
+const CHANNEL = 'global_chat';
+const ADMIN_CHANNEL = 'admin_chat';
+const CLOUD_NAME = 'dzdufqcem';
+const UPLOAD_PRESET = 'chat_up_2025';
+const AUDIO_MIME = 'audio/webm';
+
+/* ---------- STATE ---------- */
+const me = {
+  id: localStorage.getItem('chat_uid') || ('u'+Math.random().toString(36).slice(2)),
+  name: localStorage.getItem('chat_name') || '',
+  avatar: localStorage.getItem('chat_avatar') || ''
+};
+if(!localStorage.getItem('chat_uid')) localStorage.setItem('chat_uid', me.id);
+
+let admins = [];
+let blocked = [];
+let adminPrincipalUid = null;
+let adminPrincipalSet = false;
+let usersMap = {};
+let currentPrivateTarget = null;
+
+/* ---------- DOM ---------- */
+const feed = document.getElementById('feed');
+const txt = document.getElementById('txt');
+const send = document.getElementById('send');
+const cam = document.getElementById('cam');
+const fileImg = document.getElementById('fileImg');
+const hdrAvatar = document.getElementById('hdrAvatar');
+const hdrName = document.getElementById('hdrName');
+const hdrSub  = document.getElementById('hdrSub');
+const headerEl = document.getElementById('headerEl');
+const goAdminBtn = document.getElementById('goAdminBtn');
+
+const profileModal = document.getElementById('profileModal');
+const pname = document.getElementById('pname');
+const pfile = document.getElementById('pfile');
+const psave = document.getElementById('psave');
+const pcancel = document.getElementById('pcancel');
+const editProfile = document.getElementById('editProfile');
+const adminActivateBtn = document.getElementById('adminActivateBtn');
+
+const imgModal = document.getElementById('imgModal');
+const imgLarge = document.getElementById('imgLarge');
+
+const ctxMenu = document.getElementById('ctxMenu');
+const ctxDelete = document.getElementById('ctxDelete');
+const ctxBlock = document.getElementById('ctxBlock');
+const ctxMakeAdmin = document.getElementById('ctxMakeAdmin');
+const ctxCancel = document.getElementById('ctxCancel');
+
+const privateWindow = document.getElementById('privateWindow');
+const privateFeed = document.getElementById('privateFeed');
+const privName = document.getElementById('privName');
+const privAvatar = document.getElementById('privAvatar');
+const privSub = document.getElementById('privSub');
+const privBack = document.getElementById('privBack');
+const privGoAdmin = document.getElementById('privGoAdmin');
+const privTxt = document.getElementById('privTxt');
+const privSend = document.getElementById('privSend');
+
+const adminWindow = document.getElementById('adminWindow');
+const adminFeed = document.getElementById('adminFeed');
+const adminBack = document.getElementById('adminBack');
+const adminTxt = document.getElementById('adminTxt');
+const adminSend = document.getElementById('adminSend');
+const adminCam = document.getElementById('adminCam');
+const adminFileImg = document.getElementById('adminFileImg');
+const adminRecBtn = document.getElementById('adminRecBtn');
+
+const userPanel = document.getElementById('userPanel');
+const userListBtn = document.getElementById('userListBtn');
+
+let lastContextTarget = null;
+
+/* ---------- UI helpers ---------- */
+function refreshHeader(){
+  hdrName.textContent = me.name || 'Invitado';
+  hdrAvatar.src = me.avatar || 'https://picsum.photos/200/200';
+}
+refreshHeader();
+
+function fmtTime(ts){
+  const d = new Date(ts||Date.now());
+  const hh = String(d.getHours()).padStart(2,'0');
+  const mm = String(d.getMinutes()).padStart(2,'0');
+  const dd = d.toLocaleDateString();
+  return `${hh}:${mm} · ${dd}`;
+}
+
+/* ---------- Cloudinary upload ---------- */
+function uploadToCloudinary(file){
+  return new Promise((resolve,reject)=>{
+    const url = `https://api.cloudinary.com/v1_1/${CLOUD_NAME}/upload`;
+    const fd = new FormData();
+    fd.append('file', file);
+    fd.append('upload_preset', UPLOAD_PRESET);
+    fetch(url, { method:'POST', body:fd })
+      .then(r=>r.json()).then(d=>{
+         if(d && (d.secure_url||d.url)) resolve(d.secure_url||d.url);
+         else reject(d);
+      }).catch(reject);
+  });
+}
+
+/* ---------- Ably init ---------- */
+const ably = new Ably.Realtime({ key: ABLY_KEY });
+const channel = ably.channels.get(CHANNEL);
+const adminChannel = ably.channels.get(ADMIN_CHANNEL);
+
+/* ---------- Historial: sistema y mensajes ---------- */
+function loadSystemStateFromHistory(callback){
+  channel.history({ limit: 200 }, function(err, page){
+    if(err){ console.warn('history err', err); if(callback) callback(); return; }
+    let lastAdmins=null, lastBlocked=null, lastAdminPrincipal=null;
+    function processPage(p){
+      if(!p||!p.items) return;
+      p.items.slice().reverse().forEach(item=>{
+        try{
+          const d=item.data||{};
+          if(d && d.__system && d.kind==='admins') lastAdmins=d;
+          if(d && d.__system && d.kind==='blocked') lastBlocked=d;
+          if(d && d.__system && d.kind==='admin_principal') lastAdminPrincipal=d;
+        }catch(e){}
+      });
+    }
+    processPage(page);
+    function nextIfAny(p){
+      if(p && p.hasNext && p.hasNext()){
+        p.next((e2,nx)=>{ if(e2){ finalize(); return; } processPage(nx); nextIfAny(nx); });
+      } else finalize();
+    }
+    function finalize(){
+      if(lastAdminPrincipal) applySystemPayload(lastAdminPrincipal);
+      else if(lastAdmins) applySystemPayload(lastAdmins);
+      if(lastBlocked) applySystemPayload(lastBlocked);
+      if(callback) callback();
+    }
+    nextIfAny(page);
+  });
+}
+function loadChatHistory(limitPerPage=200,onComplete){
+  const collected=[];
+  channel.history({ limit: limitPerPage }, (err,page)=>{
+    if(err){ console.warn('history err',err); if(onComplete) onComplete(); return; }
+    function proc(p){
+      if(!p||!p.items) return;
+      p.items.forEach(item=>{
+        try{
+          if(item.name==='system') return;
+          const d=item.data; if(d) collected.push(d);
+        }catch(e){}
+      });
+    }
+    proc(page);
+    function nextIfAny(p){
+      if(p && p.hasNext && p.hasNext()){
+        p.next((e2,nx)=>{ if(e2){ fin(); return; } proc(nx); nextIfAny(nx); });
+      } else fin();
+    }
+    function fin(){
+      const chronological = collected.slice().reverse();
+      chronological.forEach(m=>{ try{ addMessageToDOM(m,false); }catch(e){} });
+      if(onComplete) onComplete();
+    }
+    nextIfAny(page);
+  });
+}
+
+/* ---------- Sistema ---------- */
+function applySystemPayload(p){
+  if(!p || !p.kind) return;
+  if(p.kind==='admins' || p.kind==='admin_principal'){
+    admins = p.admins || admins || [];
+    adminPrincipalUid = p.principal || adminPrincipalUid;
+    adminPrincipalSet = !!adminPrincipalUid;
+    adminActivateBtn.style.display = adminPrincipalSet ? 'none':'inline-grid';
+  }
+  if(p.kind==='blocked'){ blocked = p.blocked || []; }
+  hdrSub.textContent = (adminPrincipalUid===me.id) ? 'Admin Principal' : (admins.includes(me.id) ? 'Admin' : 'Conectado');
+  goAdminBtn.style.display = (admins.includes(me.id) || adminPrincipalUid===me.id) ? 'inline-grid' : 'none';
+}
+channel.subscribe('system', msg=>{
+  const p = msg.data || {};
+  if(p.kind==='delete' && p.ts){ document.querySelectorAll(`[data-msg-ts="${p.ts}"]`).forEach(n=>n.remove()); }
+  if(p.kind==='admins' || p.kind==='admin_principal' || p.kind==='blocked') applySystemPayload(p);
+});
+
+/* ---------- Presencia ---------- */
+function updateUsersPanelFromPresence(members){
+  usersMap={};
+  members.forEach(m=>{
+    try{
+      const u=(m.data && typeof m.data==='object')? m.data : {};
+      const uid=(u && u.uid)? u.uid : (m.clientId || ('unknown_'+Math.random().toString(36).slice(2)));
+      const name=(u && u.name)? u.name : (m.clientId || 'Anon');
+      const avatar=(u && u.avatar)? u.avatar : '';
+      usersMap[uid]={ uid, name, clientId:m.clientId, avatar };
+    }catch(e){}
+  });
+  renderUserPanel();
+}
+function refreshPresenceList(){
+  channel.presence.get((err,members)=>{ if(err) return; updateUsersPanelFromPresence(members); });
+}
+channel.presence.subscribe('enter', refreshPresenceList);
+channel.presence.subscribe('leave', refreshPresenceList);
+channel.presence.subscribe('update', refreshPresenceList);
+
+channel.presence.enter({ uid: me.id, name: me.name || 'Anon', avatar: me.avatar || '' }, err=>{
+  if(err) console.warn('presence enter', err);
+  loadSystemStateFromHistory(()=>{ loadChatHistory(200, ()=>{ subscribeLiveMessages(); }); });
+  refreshPresenceList();
+});
+
+/* ---------- Suscripción en vivo ---------- */
+let liveMessagesSubscribed=false;
+function subscribeLiveMessages(){
+  if(liveMessagesSubscribed) return;
+  channel.subscribe('message', msg => { const d=msg.data||{}; addMessageToDOM(d,true); });
+  liveMessagesSubscribed=true;
+}
+
+/* ---------- Render mensajes (global/privado) ---------- */
+function addMessageToDOM(data, scroll=true){
+  if(!data || (!data.text && !data.image && !data.audio)) return;
+  if(data.__system || data.deleted) return;
+
+  const isPrivate = !!data.private;
+  const isMe = data.uid === me.id;
+  const amRecipient = data.to === me.id;
+  const involvesMe = (!isPrivate) || (isPrivate && (isMe || amRecipient));
+
+  if(isPrivate && !involvesMe){
+    if(!currentPrivateTarget){
+      const row = document.createElement('div'); row.className='row'; row.dataset.msgTs=data.ts;
+      const bubble = document.createElement('div'); bubble.className='bubble other';
+      const meta = document.createElement('div'); meta.className='meta';
+      const img = document.createElement('img'); img.className='p-avatar'; img.src=data.avatar||'https://picsum.photos/200/200';
+      const strong = document.createElement('div'); strong.textContent=data.name||'Anon'; strong.style.fontWeight='600';
+      meta.appendChild(img); meta.appendChild(strong); bubble.appendChild(meta);
+      const otherName = data.toName || (usersMap[data.to] && usersMap[data.to].name) || 'otro';
+      const c = document.createElement('div'); c.textContent=`🔒 Mensaje privado entre ${data.name||'Anon'} y ${otherName}`;
+      bubble.appendChild(c);
+      const t = document.createElement('div'); t.className='smalltime'; t.textContent=fmtTime(data.ts);
+      bubble.appendChild(t); row.appendChild(bubble); feed.appendChild(row);
+      if(scroll) feed.scrollTo({ top: feed.scrollHeight, behavior:'smooth' });
+    }
+    return;
+  }
+
+  const targetFeed = currentPrivateTarget ? privateFeed : feed;
+
+  const row = document.createElement('div');
+  row.className = 'row' + (isMe? ' me': '');
+  row.dataset.msgTs = data.ts;
+
+  const bubble = document.createElement('div');
+  bubble.className = (isPrivate? 'bubble private ' : 'bubble ') + (isMe? 'me':'other');
+
+  const meta = document.createElement('div'); meta.className='meta';
+  const img = document.createElement('img'); img.className='p-avatar';
+  img.src = data.avatar || 'https://picsum.photos/200/200';
+  img.alt = data.name || 'user';
+  img.onclick = ()=>{ if(data.uid && data.uid!==me.id) openPrivateChatWith(data.uid); };
+  const strong = document.createElement('div'); strong.textContent=data.name||'Anon'; strong.style.fontWeight='600';
+  strong.onclick = ()=>{ if(data.uid && data.uid!==me.id) openPrivateChatWith(data.uid); };
+  meta.appendChild(img); meta.appendChild(strong); bubble.appendChild(meta);
+
+  if(data.text){ const c=document.createElement('div'); c.textContent=data.text; bubble.appendChild(c); }
+  if(data.image){ const ii=document.createElement('img'); ii.className='img-msg'; ii.src=data.image; ii.alt='img'; ii.onclick=()=>openImage(data.image); bubble.appendChild(ii); }
+  if(data.audio){ const au=document.createElement('audio'); au.controls=true; au.src=data.audio; au.style.marginTop='6px'; bubble.appendChild(au); }
+
+  const t = document.createElement('div'); t.className='smalltime'; t.textContent=fmtTime(data.ts); bubble.appendChild(t);
+
+  attachLongPress(bubble, data);
+
+  row.appendChild(bubble);
+  targetFeed.appendChild(row);
+  if(scroll){ (currentPrivateTarget? privateFeed : feed).scrollTo({ top:(currentPrivateTarget? privateFeed : feed).scrollHeight, behavior:'smooth' }); }
+}
+
+/* ---------- Context menu ---------- */
+function attachLongPress(element, data){
+  let pressTimer=null; const longPressTime=600;
+  function start(e){
+    if(!canOpenContextFor(data)) return;
+    e.preventDefault && e.preventDefault();
+    pressTimer=setTimeout(()=>{ showContextMenu(e,data,element); }, longPressTime);
+  }
+  function cancel(){ if(pressTimer) clearTimeout(pressTimer); }
+  element.addEventListener('touchstart', start, {passive:false});
+  element.addEventListener('mousedown', start);
+  element.addEventListener('mouseup', cancel);
+  element.addEventListener('mouseleave', cancel);
+  element.addEventListener('touchend', cancel);
+}
+function canOpenContextFor(data){
+  if(!data) return false;
+  if(data.uid===me.id) return true;
+  if(admins.includes(me.id)) return true;
+  return false;
+}
+function showContextMenu(e,data){
+  lastContextTarget={ data };
+  let x=(e.touches&&e.touches[0])? e.touches[0].clientX : e.clientX;
+  let y=(e.touches&&e.touches[0])? e.touches[0].clientY : e.clientY;
+  ctxMenu.style.left=(x+6)+'px'; ctxMenu.style.top=(y+6)+'px';
+  ctxDelete.style.display=(data.uid===me.id || admins.includes(me.id))?'block':'none';
+  ctxBlock.style.display=admins.includes(me.id)?'block':'none';
+  ctxMakeAdmin.style.display=(admins.includes(me.id)&&!admins.includes(data.uid))?'block':'none';
+  ctxMenu.style.display='flex';
+}
+function hideCtx(){ ctxMenu.style.display='none'; lastContextTarget=null; }
+ctxCancel.onclick = hideCtx;
+ctxDelete.onclick = ()=>{
+  if(!lastContextTarget) return hideCtx();
+  const target=lastContextTarget.data;
+  if(target.uid!==me.id && !admins.includes(me.id)) return hideCtx();
+  const sys={ __system:true, kind:'delete', ts:target.ts };
+  channel.publish('system', sys, ()=>{});
+  document.querySelectorAll(`[data-msg-ts="${target.ts}"]`).forEach(n=>n.remove());
+  hideCtx();
+};
+ctxBlock.onclick = ()=>{
+  if(!lastContextTarget) return hideCtx();
+  const target=lastContextTarget.data;
+  if(!admins.includes(me.id)) return hideCtx();
+  if(!blocked.includes(target.uid)) blocked.push(target.uid);
+  const sys={ __system:true, kind:'blocked', blocked };
+  channel.publish('system', sys, ()=>{ applySystemPayload(sys); });
+  hideCtx();
+};
+ctxMakeAdmin.onclick = ()=>{
+  if(!lastContextTarget) return hideCtx();
+  const target=lastContextTarget.data;
+  if(!admins.includes(me.id)) return hideCtx();
+  if(!admins.includes(target.uid)) admins.push(target.uid);
+  const sys={ __system:true, kind:'admins', admins, principal:adminPrincipalUid||null };
+  channel.publish('system', sys, ()=>{ applySystemPayload(sys); });
+  hideCtx();
+};
+
+/* ---------- Envío global ---------- */
+function publishChatMessage(payload){ channel.publish('message', payload, err=>{ if(err) console.error(err); }); }
+function sendText(){
+  if(blocked.includes(me.id)) return alert('Estás bloqueado y no puedes enviar mensajes.');
+  const text=(txt.value||'').trim(); if(!text) return;
+  const payload={ uid:me.id, name:me.name||'Invitado', avatar:me.avatar||'', text, image:'', audio:'', ts:Date.now() };
+  if(currentPrivateTarget){ payload.private=true; payload.to=currentPrivateTarget; payload.toName=usersMap[currentPrivateTarget] && usersMap[currentPrivateTarget].name; }
+  publishChatMessage(payload); txt.value='';
+}
+fileImg.addEventListener('change', async ()=>{
+  const f=fileImg.files[0]; if(!f) return;
+  if(blocked.includes(me.id)) return alert('Estás bloqueado y no puedes enviar mensajes.');
+  try{
+    const url=await uploadToCloudinary(f);
+    const payload={ uid:me.id, name:me.name||'Invitado', avatar:me.avatar||'', text:'', image:url, audio:'', ts:Date.now() };
+    if(currentPrivateTarget){ payload.private=true; payload.to=currentPrivateTarget; payload.toName=usersMap[currentPrivateTarget] && usersMap[currentPrivateTarget].name; }
+    publishChatMessage(payload); fileImg.value='';
+  }catch(e){ alert('Error subiendo archivo'); }
+});
+send.addEventListener('click', sendText);
+txt.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); sendText(); }});
+cam.addEventListener('click', ()=> fileImg.click());
+
+/* ---------- Grabación de audio (global/privado) ---------- */
+let mediaRecorder=null; let audioChunks=[];
+const recBtn=document.getElementById('recBtn');
+recBtn.addEventListener('click', async ()=>{
+  if(blocked.includes(me.id)) return alert('Estás bloqueado y no puedes enviar mensajes.');
+  if(mediaRecorder && mediaRecorder.state==='recording'){ mediaRecorder.stop(); recBtn.textContent='🎤'; return; }
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({ audio:true });
+    mediaRecorder=new MediaRecorder(stream); audioChunks=[];
+    mediaRecorder.ondataavailable=e=> audioChunks.push(e.data);
+    mediaRecorder.onstop=async ()=>{
+      const blob=new Blob(audioChunks,{ type:AUDIO_MIME });
+      const file=new File([blob], 'voice.webm',{ type:AUDIO_MIME });
+      try{
+        const url=await uploadToCloudinary(file);
+        const payload={ uid:me.id, name:me.name||'Invitado', avatar:me.avatar||'', text:'', image:'', audio:url, ts:Date.now() };
+        if(currentPrivateTarget){ payload.private=true; payload.to=currentPrivateTarget; payload.toName=usersMap[currentPrivateTarget] && usersMap[currentPrivateTarget].name; }
+        publishChatMessage(payload);
+      }catch(e){ alert('Error subiendo audio'); }
+      stream.getTracks().forEach(t=>t.stop());
+    };
+    mediaRecorder.start(); recBtn.textContent='⏹';
+    setTimeout(()=>{ if(mediaRecorder && mediaRecorder.state==='recording'){ mediaRecorder.stop(); recBtn.textContent='🎤'; } }, 60000);
+  }catch(e){ alert('No se pudo acceder al micrófono'); }
+});
+
+/* ---------- Imagen modal ---------- */
+function openImage(url){
+  imgLarge.src=url; imgModal.classList.add('show'); imgModal.style.display='flex';
+  let taps=0, last=0;
+  imgModal.onclick=()=>{ const now=Date.now(); taps++; if(now-last<300){ imgModal.classList.remove('show'); imgModal.style.display='none'; taps=0; } else { setTimeout(()=>{ if(taps===1){ imgModal.classList.remove('show'); imgModal.style.display='none'; } taps=0; },250);} last=now; };
+}
+imgModal.addEventListener('dblclick', ()=>{ imgModal.classList.remove('show'); imgModal.style.display='none'; });
+
+/* ---------- Perfil ---------- */
+editProfile.addEventListener('click', ()=> openProfile());
+function openProfile(){ pname.value=me.name||''; pfile.value=''; profileModal.style.display='flex'; }
+pcancel.onclick = ()=> profileModal.style.display='none';
+psave.addEventListener('click', async ()=>{
+  const name=(pname.value||'').trim(); if(!name) return alert('Escribe tu nombre');
+  me.name=name; localStorage.setItem('chat_name', me.name);
+  if(pfile.files && pfile.files[0]){
+    try{ me.avatar=await uploadToCloudinary(pfile.files[0]); localStorage.setItem('chat_avatar', me.avatar); }
+    catch(e){ alert('No se pudo subir la foto'); }
+  }
+  profileModal.style.display='none'; refreshHeader();
+  channel.presence.update({ uid:me.id, name:me.name, avatar:me.avatar }, ()=>{});
+});
+
+/* ---------- Activar Admin Principal ---------- */
+adminActivateBtn.addEventListener('click', ()=>{
+  if(adminPrincipalSet) { adminActivateBtn.style.display='none'; return; }
+  admins=[me.id]; adminPrincipalUid=me.id; adminPrincipalSet=true;
+  const sysA={ __system:true, kind:'admin_principal', admins, principal:adminPrincipalUid };
+  const sysB={ __system:true, kind:'admins', admins, principal:adminPrincipalUid };
+  channel.publish('system', sysA, ()=>{ applySystemPayload(sysA); });
+  channel.publish('system', sysB, ()=>{});
+  adminActivateBtn.style.display='none';
+});
+function evaluateAdminActivationVisibility(){
+  if(adminPrincipalSet){ adminActivateBtn.style.display='none'; return; }
+  channel.presence.get((err,members)=>{
+    if(err) return;
+    const others=members.filter(m=>{ try{ return (m.data && m.data.uid && m.data.uid!==me.id); }catch(e){ return true; } });
+    adminActivateBtn.style.display = (members.length===0 || others.length===0) ? 'inline-grid':'none';
+  });
+}
+setInterval(evaluateAdminActivationVisibility, 5000);
+
+/* ---------- Privados ---------- */
+function openPrivateChatWith(uid){
+  if(!uid || uid===me.id) return alert('No puedes chatear privado contigo mismo.');
+  currentPrivateTarget=uid;
+  const u=usersMap[uid]||{ name:uid, avatar:'https://picsum.photos/200/200' };
+  privName.textContent=`Privado: ${u.name||'Usuario'}`;
+  privAvatar.src=u.avatar||'https://picsum.photos/200/200';
+  privSub.textContent = admins.includes(uid) ? 'Admin' : 'En línea';
+  headerEl.classList.add('private-mode');
+  hdrSub.textContent=`Modo privado con ${u.name||'Usuario'}`;
+  privateFeed.innerHTML='';
+  loadPrivateHistory(uid, (msgs)=>{
+    msgs.forEach(m=>{ const prev=currentPrivateTarget; currentPrivateTarget=uid; addMessageToDOM(m,false); currentPrivateTarget=prev; });
+    privateWindow.style.display='flex'; setTimeout(()=>privTxt.focus(),120);
+  });
+}
+function loadPrivateHistory(uid, cb){
+  channel.history({ limit: 500 }, (err, page)=>{
+    if(err){ cb([]); return; }
+    const messages=[];
+    page.items.reverse().forEach(item=>{
+      try{
+        const d=item.data||{};
+        if(d && d.private){
+          if((d.uid===me.id && d.to===uid) || (d.uid===uid && d.to===me.id)){ messages.push(d); }
+        }
+      }catch(e){}
+    });
+    cb(messages);
+  });
+}
+privBack.addEventListener('click', ()=>{
+  currentPrivateTarget=null; privateWindow.style.display='none'; headerEl.classList.remove('private-mode'); refreshHeader();
+  hdrSub.textContent = (adminPrincipalUid===me.id)?'Admin Principal':(admins.includes(me.id)?'Admin':'Conectado');
+});
+privSend.addEventListener('click', ()=>{
+  const text=(privTxt.value||'').trim(); if(!text) return; if(!currentPrivateTarget) return alert('Destino no definido.');
+  const payload={ uid:me.id, name:me.name||'Invitado', avatar:me.avatar||'', text, image:'', audio:'', private:true, to:currentPrivateTarget, toName: usersMap[currentPrivateTarget] && usersMap[currentPrivateTarget].name, ts:Date.now() };
+  publishChatMessage(payload); addMessageToDOM(payload,true); privTxt.value='';
+});
+
+/* ---------- Panel usuarios ---------- */
+function renderUserPanel(){
+  userPanel.innerHTML='';
+  const arr=Object.values(usersMap).filter(u=>u.uid!==me.id);
+  if(arr.length===0){
+    const p=document.createElement('div'); p.style.padding='8px'; p.style.color='#666'; p.textContent='No hay otros usuarios conectados'; userPanel.appendChild(p);
+  }else{
+    arr.forEach(u=>{
+      const item=document.createElement('div'); item.className='user-item';
+      const img=document.createElement('img'); img.src=u.avatar||'https://picsum.photos/200/200';
+      const name=document.createElement('div'); name.style.flex='1'; name.textContent=u.name||'Anon';
+      const btn=document.createElement('button'); btn.className='btn gray'; btn.style.width='36px'; btn.style.height='36px'; btn.title='Privado'; btn.textContent='💬';
+      btn.onclick=()=>{ openPrivateChatWith(u.uid); userPanel.style.display='none'; };
+      item.appendChild(img); item.appendChild(name); item.appendChild(btn);
+      userPanel.appendChild(item);
+    });
+  }
+}
+userListBtn.addEventListener('click', ()=>{ userPanel.style.display = (userPanel.style.display==='block'?'none':'block'); if(userPanel.style.display==='block') refreshPresenceList(); });
+document.addEventListener('click', (e)=>{ if(!userPanel.contains(e.target) && e.target!==userListBtn) userPanel.style.display='none'; });
+
+/* ---------- Chat Admin ---------- */
+function openAdminChat(){
+  if(!(admins.includes(me.id) || adminPrincipalUid===me.id)) return alert('Solo administradores.');
+  adminFeed.innerHTML='';
+  // Cargar historial del canal admin
+  adminChannel.history({ limit: 200 }, (err, page)=>{
+    if(!err && page && page.items){
+      const msgs = page.items.slice().reverse().map(it=>it.data||{}).filter(Boolean);
+      msgs.forEach(m=> addAdminMsgToDOM(m,false));
+    }
+    adminWindow.style.display='flex';
+    setTimeout(()=>adminTxt.focus(),120);
+  });
+}
+function addAdminMsgToDOM(data, scroll=true){
+  if(!data || (!data.text && !data.image && !data.audio)) return;
+  const isMe = data.uid===me.id;
+  const row=document.createElement('div'); row.className='row'+(isMe?' me':'');
+  const bubble=document.createElement('div'); bubble.className='bubble '+(isMe?'me':'other');
+  const meta=document.createElement('div'); meta.className='meta';
+  const img=document.createElement('img'); img.className='p-avatar'; img.src=data.avatar||'https://picsum.photos/200/200';
+  const strong=document.createElement('div'); strong.textContent=data.name||'Admin'; strong.style.fontWeight='600';
+  meta.appendChild(img); meta.appendChild(strong); bubble.appendChild(meta);
+  if(data.text){ const c=document.createElement('div'); c.textContent=data.text; bubble.appendChild(c); }
+  if(data.image){ const ii=document.createElement('img'); ii.className='img-msg'; ii.src=data.image; ii.alt='img'; ii.onclick=()=>openImage(data.image); bubble.appendChild(ii); }
+  if(data.audio){ const au=document.createElement('audio'); au.controls=true; au.src=data.audio; au.style.marginTop='6px'; bubble.appendChild(au); }
+  const t=document.createElement('div'); t.className='smalltime'; t.textContent=fmtTime(data.ts); bubble.appendChild(t);
+  row.appendChild(bubble); adminFeed.appendChild(row);
+  if(scroll) adminFeed.scrollTo({ top:adminFeed.scrollHeight, behavior:'smooth' });
+}
+function adminPublish(payload){ adminChannel.publish('message', payload, err=>{ if(err) console.error('admin publish',err); }); }
+adminSend.addEventListener('click', ()=>{
+  if(!(admins.includes(me.id)||adminPrincipalUid===me.id)) return alert('Solo administradores.');
+  const text=(adminTxt.value||'').trim(); if(!text) return;
+  const payload={ uid:me.id, name:me.name||'Admin', avatar:me.avatar||'', text, image:'', audio:'', ts:Date.now() };
+  adminPublish(payload); addAdminMsgToDOM(payload,true); adminTxt.value='';
+});
+adminChannel.subscribe('message', msg=>{ const d=msg.data||{}; addAdminMsgToDOM(d,true); });
+goAdminBtn.addEventListener('click', openAdminChat);
+privGoAdmin.addEventListener('click', ()=>{ privateWindow.style.display='none'; openAdminChat(); });
+adminBack.addEventListener('click', ()=>{ adminWindow.style.display='none'; });
+
+/* Adjuntos admin */
+adminCam.addEventListener('click', ()=> adminFileImg.click());
+adminFileImg.addEventListener('change', async ()=>{
+  const f=adminFileImg.files[0]; if(!f) return;
+  try{
+    const url=await uploadToCloudinary(f);
+    const payload={ uid:me.id, name:me.name||'Admin', avatar:me.avatar||'', text:'', image:url, audio:'', ts:Date.now() };
+    adminPublish(payload); addAdminMsgToDOM(payload,true); adminFileImg.value='';
+  }catch(e){ alert('Error subiendo archivo'); }
+});
+
+/* Voz en admin */
+let adminRecorder=null; let adminChunks=[];
+adminRecBtn.addEventListener('click', async ()=>{
+  if(adminRecorder && adminRecorder.state==='recording'){ adminRecorder.stop(); adminRecBtn.textContent='🎤'; return; }
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({ audio:true });
+    adminRecorder=new MediaRecorder(stream); adminChunks=[];
+    adminRecorder.ondataavailable=e=> adminChunks.push(e.data);
+    adminRecorder.onstop=async ()=>{
+      const blob=new Blob(adminChunks,{ type:AUDIO_MIME });
+      const file=new File([blob],'voice_admin.webm',{ type:AUDIO_MIME });
+      try{
+        const url=await uploadToCloudinary(file);
+        const payload={ uid:me.id, name:me.name||'Admin', avatar:me.avatar||'', text:'', image:'', audio:url, ts:Date.now() };
+        adminPublish(payload); addAdminMsgToDOM(payload,true);
+      }catch(e){ alert('Error subiendo audio'); }
+      stream.getTracks().forEach(t=>t.stop());
+    };
+    adminRecorder.start(); adminRecBtn.textContent='⏹';
+    setTimeout(()=>{ if(adminRecorder && adminRecorder.state==='recording'){ adminRecorder.stop(); adminRecBtn.textContent='🎤'; } }, 60000);
+  }catch(e){ alert('No se pudo acceder al micrófono'); }
+});
+
+/* ---------- Botones básicos extra ---------- */
+function updateHeaderAdminNote(){
+  hdrSub.textContent = (adminPrincipalUid===me.id)?'Admin Principal':(admins.includes(me.id)?'Admin':'Conectado');
+  goAdminBtn.style.display = (admins.includes(me.id)||adminPrincipalUid===me.id)?'inline-grid':'none';
+}
+setInterval(updateHeaderAdminNote, 1000);
+
+/* ---------- Cierre de imagen modal con doble toque ---------- */
+imgModal.addEventListener('dblclick', ()=>{ imgModal.classList.remove('show'); imgModal.style.display='none'; });
+
+/* ---------- Debug ---------- */
+console.log('Chat listo -- canal', CHANNEL, 'UID', me.id, 'Canal Admin', ADMIN_CHANNEL);
+</script></body>
+</html>
